@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
+    <title>Racing</title>
+    <meta name="theme-color" content="#030712">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
+    <link rel="manifest" href="manifest.json">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; padding: 0; background-color: #030712; font-family: system-ui; min-height: 100vh; position: relative; }
+        #root { width: 100%; min-height: 100vh; display: flex; justify-content: center; align-items: center; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    
+    <script crossorigin src="https://cdn.jsdelivr.net/npm/react@18.2.0/umd/react.production.min.js"></script>
+    <script crossorigin src="https://cdn.jsdelivr.net/npm/react-dom@18.2.0/umd/react-dom.production.min.js"></script>
+    <script>
+    // Les hooks React sont disponibles sans déclaration
+    Object.keys(window.React || {}).forEach(function(key) {
+        if (/^use[A-Z]/.test(key)) window[key] = window.React[key];
+    });
+    // Mode hors ligne : sur le site déployé seulement, pas dans l'aperçu
+    if (window.parent === window && window.isSecureContext && location.protocol.indexOf('http') === 0 && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.register('sw.js').catch(function(err) { console.warn(err); });
+    }
+    (function() {
+        function send(message) {
+            if (window.parent !== window) window.parent.postMessage({ type: 'lb-error', message: String(message) }, '*');
+        }
+        function sendReady() {
+            if (window.parent !== window) window.parent.postMessage({ type: 'lb-ready' }, '*');
+        }
+        // Alerte inoffensive du navigateur : l'application continue de fonctionner
+        function isHarmless(message) {
+            return /ResizeObserver loop/i.test(String(message));
+        }
+        // Un écran d'erreur remplace l'application seulement si rien n'a pu s'afficher
+        function showErrorBox(title, message) {
+            const root = document.getElementById('root');
+            if (!root || root.childElementCount) return;
+            const box = document.createElement('div');
+            box.style.cssText = 'color:#ef4444; padding:20px; font-family:monospace; background:#fee2e2; border:1px solid #f87171; border-radius:8px; margin:20px; width:calc(100% - 40px); box-sizing:border-box;';
+            const heading = document.createElement('b');
+            heading.textContent = title;
+            box.appendChild(heading);
+            box.appendChild(document.createElement('br'));
+            box.appendChild(document.createTextNode(String(message)));
+            root.appendChild(box);
+        }
+        window.addEventListener('error', function(e) {
+            if (isHarmless(e.message)) {
+                e.stopImmediatePropagation();
+                return;
+            }
+            send(e.message);
+            showErrorBox('❌ Erreur React :', e.message);
+            sendReady();
+        });
+        window.addEventListener('unhandledrejection', function(e) {
+            const message = (e.reason && e.reason.message) || e.reason;
+            if (!isHarmless(message)) send(message);
+        });
+        // Le démarrage est terminé : Reactor peut relancer cet aperçu à la prochaine ouverture
+        window.addEventListener('load', function() {
+            setTimeout(sendReady, 300);
+        });
+        // Erreurs attrapées au démarrage de l'application
+        const target = document.getElementById('root');
+        if (target) {
+            new MutationObserver(function() {
+                const text = target.textContent;
+                if (text.indexOf('❌ Erreur d') === 0) send(text.slice(text.indexOf(':') + 1));
+            }).observe(target, { childList: true });
+        }
+    })();
+</script>
+    <script>
+        if (window.React) window.React.default = window.React;
+        if (window.ReactDOM) window.ReactDOM.default = window.ReactDOM;
+
+        window.exports = {};
+        window.module = { exports: window.exports };
+        window.require = function(moduleName) {
+            if (moduleName === 'react') return window.React;
+            if (moduleName === 'react-dom' || moduleName === 'react-dom/client') return window.ReactDOM;
+            return {};
+        };
+    </script>
+    <script>
+        try {
+            const COLS = 11;
+const ROWS = 18;
+const LANES = [1, 4, 7];
+const CAR_SHAPE = [[0, 1, 0], [1, 1, 1], [0, 1, 0], [1, 0, 1]];
+const MODES = [{
+  id: "G-01",
+  label: "Classic",
+  lanes: [2, 6],
+  swerve: false
+}, {
+  id: "G-02",
+  label: "3 Voies",
+  lanes: [1, 4, 7],
+  swerve: false
+}, {
+  id: "G-03",
+  label: "Trafic",
+  lanes: [1, 4, 7],
+  swerve: true
+}];
+function createEmptyGrid() {
+  return Array.from({
+    length: ROWS
+  }, () => Array(COLS).fill(0));
+}
+function drawCar(grid, laneIdx, topRow, val, laneSet = LANES) {
+  const startCol = laneSet[laneIdx] !== undefined ? laneSet[laneIdx] : laneSet[0];
+  for (let r = 0; r < CAR_SHAPE.length; r++) {
+    for (let c = 0; c < CAR_SHAPE[r].length; c++) {
+      if (CAR_SHAPE[r][c] === 1) {
+        const gr = topRow + r;
+        const gc = startCol + c;
+        if (gr >= 0 && gr < ROWS && gc >= 0 && gc < COLS) {
+          grid[gr][gc] = val;
+        }
+      }
+    }
+  }
+}
+function PixelCell({
+  state
+}) {
+  let outerClass = "border-zinc-800/30 bg-zinc-900/20";
+  let innerClass = "bg-zinc-800/20";
+  if (state === 1) {
+    outerClass = "border-zinc-900 bg-zinc-900/15";
+    innerClass = "bg-zinc-900";
+  } else if (state === 2) {
+    outerClass = "border-zinc-950 bg-zinc-950/20";
+    innerClass = "bg-zinc-950";
+  } else if (state === 3) {
+    outerClass = "border-zinc-800/70 bg-zinc-800/15";
+    innerClass = "bg-zinc-800";
+  }
+  return /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "pixel-cell",
+    className: `aspect-square w-full rounded-[2px] border p-[1.5px] flex items-center justify-center ${outerClass}`
+  }, /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "pixel-core",
+    className: `w-full h-full rounded-[1px] ${innerClass}`
+  }));
+}
+function LedHeader({
+  score,
+  highScore,
+  level,
+  lives,
+  modeId,
+  isMuted
+}) {
+  const pips = [0, 1, 2];
+  return /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "led-header",
+    className: "w-28 shrink-0 bg-[#8d9981] border-l border-zinc-800/40 pl-2 flex flex-col justify-between py-1 text-zinc-900 font-mono"
+  }, /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "score-box",
+    className: "flex flex-col"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "score-label",
+    className: "text-[9px] font-bold uppercase tracking-wider text-zinc-800"
+  }, "Score"), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "score-val",
+    className: "text-sm font-black tracking-tight text-zinc-950 leading-tight tabular-nums"
+  }, String(score).padStart(5, "0"))), /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "hi-box",
+    className: "flex flex-col"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "hi-label",
+    className: "text-[9px] font-bold uppercase tracking-wider text-zinc-800"
+  }, "Hi-Score"), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "hi-val",
+    className: "text-xs font-extrabold text-zinc-900 leading-tight tabular-nums"
+  }, String(highScore).padStart(5, "0"))), /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "stats-box",
+    className: "flex flex-col gap-2"
+  }, /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "lives-section",
+    className: "flex flex-col gap-1"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "lives-label",
+    className: "text-[9px] font-bold uppercase tracking-wider text-zinc-800"
+  }, "Vies"), /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "lives-row",
+    className: "flex items-center gap-1"
+  }, pips.map(idx => {
+    const isAlive = idx < lives;
+    return /*#__PURE__*/React.createElement("span", {
+      key: idx,
+      "data-bloc": "life-pip",
+      className: isAlive ? "w-2.5 h-2.5 rounded-[2px] border border-zinc-950 bg-zinc-950" : "w-2.5 h-2.5 rounded-[2px] border border-zinc-700/40 bg-zinc-800/15"
+    });
+  }))), /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "level-badge",
+    className: "flex flex-col"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "level-label",
+    className: "text-[9px] font-bold uppercase tracking-wider text-zinc-800"
+  }, "Vitesse"), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "level-val",
+    className: "text-sm font-black text-zinc-950 leading-none tabular-nums"
+  }, "0", level))), /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "lcd-icons",
+    className: "flex items-center justify-between pt-1 border-t border-zinc-800/30 text-[9px] font-black uppercase text-zinc-800"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "sound-tag"
+  }, isMuted ? "♪ OFF" : "♪ ON"), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "mode-tag"
+  }, modeId)));
+}
+function LcdScreen({
+  grid,
+  status,
+  score,
+  highScore,
+  level,
+  lives,
+  mode,
+  isMuted,
+  isCrashing,
+  onCycleMode,
+  onStart
+}) {
+  return /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "screen-bezel",
+    className: isCrashing ? "w-full bg-zinc-950 rounded-2xl p-3 border-2 border-orange-500 flex flex-col gap-2" : "w-full bg-zinc-950 rounded-2xl p-3 border-2 border-zinc-800 flex flex-col gap-2"
+  }, /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "bezel-top",
+    className: "w-full flex items-center justify-between px-1"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "bezel-title",
+    className: "text-[9px] font-mono font-bold tracking-widest text-amber-400 uppercase"
+  }, "Brick Game 9999-in-1"), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "bezel-sub",
+    className: "text-[9px] font-mono text-zinc-500 uppercase"
+  }, mode.id, " · ", mode.label)), /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "lcd-housing",
+    className: isCrashing ? "relative w-full bg-[#9aa68e] rounded-xl p-2 border-2 border-zinc-700 flex items-stretch gap-2" : "relative w-full bg-[#8d9981] rounded-xl p-2 border-2 border-zinc-700 flex items-stretch gap-2"
+  }, /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "lcd-matrix",
+    className: "flex-1 grid grid-cols-11 gap-[2px] bg-[#86927a] p-1 rounded border border-zinc-800/40"
+  }, grid.map((row, rIdx) => row.map((cell, cIdx) => /*#__PURE__*/React.createElement(PixelCell, {
+    key: `${rIdx}-${cIdx}`,
+    state: cell
+  })))), /*#__PURE__*/React.createElement(LedHeader, {
+    score: score,
+    highScore: highScore,
+    level: level,
+    lives: lives,
+    modeId: mode.id,
+    isMuted: isMuted
+  }), status !== "playing" && /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "screen-overlay",
+    className: "absolute inset-0 bg-[#8d9981]/95 rounded-xl flex flex-col items-center justify-center p-4 text-center"
+  }, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    "data-bloc": "overlay-badge",
+    onClick: onCycleMode,
+    className: "px-2.5 py-0.5 rounded border border-zinc-900 active:bg-zinc-900 active:text-[#9aa68e] text-zinc-900 text-[10px] font-mono font-bold uppercase tracking-widest mb-1.5"
+  }, mode.id, " : ", mode.label, " ↻"), /*#__PURE__*/React.createElement("h2", {
+    "data-bloc": "overlay-title",
+    className: "text-xl font-mono font-black tracking-tight text-zinc-950 uppercase mb-1"
+  }, status === "gameover" ? "Game Over" : status === "paused" ? "Pause" : "Ready"), status === "gameover" && /*#__PURE__*/React.createElement("p", {
+    "data-bloc": "overlay-score",
+    className: "text-xs font-mono font-bold text-zinc-900 mb-2 tabular-nums"
+  }, "Score : ", score), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    "data-bloc": "btn-start",
+    onClick: onStart,
+    className: "mt-1 px-5 py-2 rounded-lg bg-zinc-950 active:bg-zinc-800 text-[#9aa68e] font-mono font-bold text-xs uppercase tracking-widest"
+  }, status === "paused" ? "Reprendre" : status === "gameover" ? "Rejouer" : "Start"), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "signature-tag",
+    className: "mt-2 text-[9px] font-mono text-zinc-900/70 tracking-wider"
+  }, "Made by Brahim Laiche 2026 Paris"))));
+}
+function ControlDeck({
+  onLeftStart,
+  onLeftEnd,
+  onRightStart,
+  onRightEnd,
+  onTurboStart,
+  onTurboEnd,
+  onPause,
+  onStart,
+  onCycleMode,
+  onToggleMute,
+  isTurbo,
+  isPlaying,
+  isMuted
+}) {
+  return /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "control-deck",
+    className: "w-full flex flex-col justify-between gap-4 pt-2 flex-1"
+  }, /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "utility-row",
+    className: "w-full flex items-center justify-between px-1"
+  }, /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "brand-tag",
+    className: "flex items-center gap-1.5"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "power-led",
+    className: isPlaying ? "w-2 h-2 rounded-full bg-emerald-400" : "w-2 h-2 rounded-full bg-zinc-700"
+  }), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "brand-text",
+    className: "text-[10px] font-mono font-bold tracking-widest text-zinc-400 uppercase"
+  }, "E-23 Plus")), /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "mini-buttons",
+    className: "flex items-center gap-1.5"
+  }, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    "data-bloc": "btn-sound",
+    onClick: onToggleMute,
+    className: "px-2.5 py-1.5 rounded-xl bg-zinc-800 border border-zinc-700 active:bg-zinc-700 text-zinc-200 text-[10px] font-mono font-bold uppercase tracking-wider"
+  }, isMuted ? "Son OFF" : "Son ON"), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    "data-bloc": "btn-mode",
+    onClick: onCycleMode,
+    className: "px-2.5 py-1.5 rounded-xl bg-zinc-800 border border-zinc-700 active:bg-zinc-700 text-zinc-200 text-[10px] font-mono font-bold uppercase tracking-wider"
+  }, "Mode"), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    "data-bloc": "btn-reset",
+    onClick: onStart,
+    className: "px-2.5 py-1.5 rounded-xl bg-zinc-800 border border-zinc-700 active:bg-zinc-700 text-amber-400 text-[10px] font-mono font-bold uppercase tracking-wider"
+  }, "Start"), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    "data-bloc": "btn-pause",
+    onClick: onPause,
+    className: "px-2.5 py-1.5 rounded-xl bg-zinc-800 border border-zinc-700 active:bg-zinc-700 text-zinc-200 text-[10px] font-mono font-bold uppercase tracking-wider"
+  }, "Pause"))), /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "action-pad",
+    className: "w-full grid grid-cols-3 gap-3 items-center my-auto"
+  }, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    "data-bloc": "btn-left",
+    onPointerDown: onLeftStart,
+    onPointerUp: onLeftEnd,
+    onPointerLeave: onLeftEnd,
+    onPointerCancel: onLeftEnd,
+    className: "h-20 rounded-2xl bg-amber-400 border-b-4 border-amber-600 active:border-b-0 active:translate-y-0.5 flex flex-col items-center justify-center touch-none"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "icon-left",
+    className: "text-zinc-950 text-2xl font-black leading-none"
+  }, "◀"), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "label-left",
+    className: "text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-900 mt-1"
+  }, "Gauche")), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    "data-bloc": "btn-turbo",
+    onPointerDown: onTurboStart,
+    onPointerUp: onTurboEnd,
+    onPointerLeave: onTurboEnd,
+    onPointerCancel: onTurboEnd,
+    className: isTurbo ? "h-20 rounded-2xl bg-orange-500 border-b-2 border-orange-700 translate-y-0.5 flex flex-col items-center justify-center touch-none" : "h-20 rounded-2xl bg-amber-400 border-b-4 border-amber-600 flex flex-col items-center justify-center touch-none"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "icon-turbo",
+    className: "text-sm font-mono font-black tracking-wider uppercase text-zinc-950"
+  }, "TURBO"), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "label-turbo",
+    className: "text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-900 mt-1"
+  }, "Boost")), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    "data-bloc": "btn-right",
+    onPointerDown: onRightStart,
+    onPointerUp: onRightEnd,
+    onPointerLeave: onRightEnd,
+    onPointerCancel: onRightEnd,
+    className: "h-20 rounded-2xl bg-amber-400 border-b-4 border-amber-600 active:border-b-0 active:translate-y-0.5 flex flex-col items-center justify-center touch-none"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "icon-right",
+    className: "text-zinc-950 text-2xl font-black leading-none"
+  }, "▶"), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "label-right",
+    className: "text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-900 mt-1"
+  }, "Droite"))), /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "bottom-trim",
+    className: "w-full pt-2 border-t border-zinc-800/80 flex items-center justify-between px-2 text-[9px] font-mono uppercase tracking-widest text-zinc-500"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "trim-left"
+  }, "Super Brick 9999"), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "trim-center",
+    className: "flex items-center gap-1"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "trim-slot-1",
+    className: "w-3 h-1 rounded-full bg-zinc-800"
+  }), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "trim-slot-2",
+    className: "w-3 h-1 rounded-full bg-zinc-800"
+  }), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "trim-slot-3",
+    className: "w-3 h-1 rounded-full bg-zinc-800"
+  })), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "trim-right"
+  }, "DC 3V · AA×2")));
+}
+function App() {
+  const [status, setStatus] = useState("idle");
+  const [modeIndex, setModeIndex] = useState(0);
+  const [playerLane, setPlayerLane] = useState(0);
+  const [enemies, setEnemies] = useState([]);
+  const [roadOffset, setRoadOffset] = useState(0);
+  const [score, setScore] = useState(0);
+  const [highScore, setHighScore] = useState(() => {
+    try {
+      const saved = localStorage.getItem("lb_brick_racing_hi");
+      return saved ? parseInt(saved, 10) || 0 : 0;
+    } catch (e) {
+      return 0;
+    }
+  });
+  const [lives, setLives] = useState(3);
+  const [isTurbo, setIsTurbo] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isCrashing, setIsCrashing] = useState(false);
+  const [holdDir, setHoldDir] = useState(null);
+  const currentMode = MODES[modeIndex];
+  const laneCount = currentMode.lanes.length;
+  const level = Math.min(9, Math.floor(score / 150) + 1);
+  const baseSpeed = Math.max(75, 230 - (level - 1) * 18);
+  const tickMs = isTurbo ? Math.max(40, Math.floor(baseSpeed * 0.45)) : baseSpeed;
+  useEffect(function sauvegarderRecord() {
+    try {
+      localStorage.setItem("lb_brick_racing_hi", String(highScore));
+    } catch (e) {}
+  }, [highScore]);
+  const playTone = useCallback((freq, dur, type = "square") => {
+    if (isMuted) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!window.__lbBrickAudioCtx) {
+        window.__lbBrickAudioCtx = new AudioCtx();
+      }
+      const ctx = window.__lbBrickAudioCtx;
+      if (ctx.state === "suspended") {
+        ctx.resume();
+      }
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, ctx.currentTime);
+      gain.gain.setValueAtTime(0.035, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + dur);
+    } catch (e) {}
+  }, [isMuted]);
+  const playCrashMelody = useCallback(() => {
+    playTone(220, 0.08, "sawtooth");
+    setTimeout(() => playTone(165, 0.09, "sawtooth"), 75);
+    setTimeout(() => playTone(110, 0.16, "sawtooth"), 155);
+  }, [playTone]);
+  const vibrate = useCallback(ms => {
+    if (navigator.vibrate) {
+      navigator.vibrate(ms);
+    }
+  }, []);
+  const toggleMute = useCallback(() => {
+    setIsMuted(prev => !prev);
+  }, []);
+  useEffect(function gererCrashFlash() {
+    if (!isCrashing) return;
+    const timeout = setTimeout(() => {
+      setIsCrashing(false);
+    }, 260);
+    return () => clearTimeout(timeout);
+  }, [isCrashing]);
+  const cycleMode = useCallback(() => {
+    const nextIdx = (modeIndex + 1) % MODES.length;
+    const nextMode = MODES[nextIdx];
+    const startLane = nextMode.lanes.length > 2 ? 1 : 0;
+    setModeIndex(nextIdx);
+    setPlayerLane(startLane);
+    setEnemies([{
+      id: Date.now(),
+      lane: Math.floor(Math.random() * nextMode.lanes.length),
+      row: -4,
+      swerved: false
+    }]);
+    setRoadOffset(0);
+    setScore(0);
+    setLives(3);
+    setIsTurbo(false);
+    setHoldDir(null);
+    setIsCrashing(false);
+    setStatus("idle");
+    playTone(580, 0.06);
+    vibrate(15);
+  }, [modeIndex, playTone, vibrate]);
+  const startGame = useCallback(() => {
+    if (status === "paused") {
+      setStatus("playing");
+      playTone(520, 0.08);
+      return;
+    }
+    const startLane = laneCount > 2 ? 1 : 0;
+    setPlayerLane(startLane);
+    setEnemies([{
+      id: Date.now(),
+      lane: Math.floor(Math.random() * laneCount),
+      row: -4,
+      swerved: false
+    }]);
+    setRoadOffset(0);
+    setScore(0);
+    setLives(3);
+    setIsTurbo(false);
+    setHoldDir(null);
+    setIsCrashing(false);
+    setStatus("playing");
+    playTone(660, 0.12);
+    vibrate(25);
+  }, [status, laneCount, playTone, vibrate]);
+  const moveLeft = useCallback(() => {
+    if (status !== "playing") return;
+    setPlayerLane(prev => {
+      const next = Math.max(0, prev - 1);
+      if (next !== prev) {
+        playTone(380, 0.04);
+        vibrate(12);
+      }
+      return next;
+    });
+  }, [status, playTone, vibrate]);
+  const moveRight = useCallback(() => {
+    if (status !== "playing") return;
+    setPlayerLane(prev => {
+      const next = Math.min(laneCount - 1, prev + 1);
+      if (next !== prev) {
+        playTone(440, 0.04);
+        vibrate(12);
+      }
+      return next;
+    });
+  }, [status, laneCount, playTone, vibrate]);
+  useEffect(function gererMaintienDirection() {
+    if (status !== "playing" || !holdDir) return;
+    const interval = setInterval(() => {
+      if (holdDir === "left") moveLeft();
+      if (holdDir === "right") moveRight();
+    }, 115);
+    return () => clearInterval(interval);
+  }, [status, holdDir, moveLeft, moveRight]);
+  const togglePause = useCallback(() => {
+    if (status === "playing") {
+      setStatus("paused");
+      setIsTurbo(false);
+      setHoldDir(null);
+      playTone(300, 0.08);
+    } else if (status === "paused") {
+      setStatus("playing");
+      playTone(520, 0.08);
+    }
+  }, [status, playTone]);
+  useEffect(function gererClavier() {
+    function onKeyDown(e) {
+      if (e.key === "ArrowLeft" || e.key === "a" || e.key === "q") moveLeft();
+      if (e.key === "ArrowRight" || e.key === "d") moveRight();
+      if (e.key === "ArrowUp" || e.key === "w" || e.key === "z") setIsTurbo(true);
+      if (e.key === "m") cycleMode();
+      if (e.key === "s") toggleMute();
+      if (e.key === "p" || e.key === "Escape") togglePause();
+    }
+    function onKeyUp(e) {
+      if (e.key === "ArrowUp" || e.key === "w" || e.key === "z") setIsTurbo(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [moveLeft, moveRight, cycleMode, toggleMute, togglePause]);
+  useEffect(function boucleJeu() {
+    if (status !== "playing") return;
+    const timer = setInterval(() => {
+      setRoadOffset(prev => (prev + 1) % 4);
+      setScore(prev => {
+        const next = prev + (isTurbo ? 2 : 1);
+        setHighScore(h => next > h ? next : h);
+        return next;
+      });
+      setEnemies(prevEnemies => {
+        const moved = prevEnemies.map(en => {
+          const nextRow = en.row + 1;
+          let nextLane = en.lane;
+          let didSwerve = en.swerved;
+          if (currentMode.swerve && !didSwerve && nextRow === 4 && Math.random() < 0.45) {
+            const delta = Math.random() < 0.5 ? -1 : 1;
+            const candidate = Math.max(0, Math.min(laneCount - 1, en.lane + delta));
+            if (candidate !== en.lane) {
+              nextLane = candidate;
+              didSwerve = true;
+            }
+          }
+          return {
+            ...en,
+            row: nextRow,
+            lane: nextLane,
+            swerved: didSwerve
+          };
+        });
+        const playerTop = ROWS - 4;
+        let crashed = false;
+        for (let i = 0; i < moved.length; i++) {
+          const en = moved[i];
+          if (en.lane === playerLane && en.row + 3 >= playerTop && en.row <= playerTop + 3) {
+            crashed = true;
+            break;
+          }
+        }
+        if (crashed) {
+          setIsCrashing(true);
+          playCrashMelody();
+          vibrate([60, 40, 80]);
+          setIsTurbo(false);
+          setHoldDir(null);
+          setLives(l => {
+            if (l <= 1) {
+              setStatus("gameover");
+              return 0;
+            }
+            return l - 1;
+          });
+          const safeLane = (playerLane + 1) % laneCount;
+          return [{
+            id: Date.now(),
+            lane: safeLane,
+            row: -5,
+            swerved: false
+          }];
+        }
+        const filtered = moved.filter(en => en.row < ROWS);
+        const topMost = filtered.reduce((min, en) => Math.min(min, en.row), ROWS);
+        if (topMost >= 6) {
+          const firstLane = Math.floor(Math.random() * laneCount);
+          filtered.push({
+            id: Date.now() + Math.random(),
+            lane: firstLane,
+            row: -4,
+            swerved: false
+          });
+          if (laneCount >= 3 && Math.random() < 0.4) {
+            const secondLane = (firstLane + 1 + Math.floor(Math.random() * (laneCount - 1))) % laneCount;
+            filtered.push({
+              id: Date.now() + Math.random() + 1,
+              lane: secondLane,
+              row: -4,
+              swerved: false
+            });
+          }
+        }
+        return filtered;
+      });
+    }, tickMs);
+    return () => clearInterval(timer);
+  }, [status, tickMs, playerLane, laneCount, currentMode, isTurbo, playCrashMelody, vibrate]);
+  const grid = createEmptyGrid();
+  for (let r = 0; r < ROWS; r++) {
+    if ((r + roadOffset) % 4 !== 0) {
+      grid[r][0] = 3;
+      grid[r][COLS - 1] = 3;
+    }
+  }
+  enemies.forEach(en => {
+    drawCar(grid, en.lane, en.row, 1, currentMode.lanes);
+  });
+  drawCar(grid, playerLane, ROWS - 4, 2, currentMode.lanes);
+  return /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "app-shell",
+    className: "w-full min-h-screen m-0 p-2.5 bg-zinc-950 text-zinc-100 select-none flex flex-col items-stretch justify-between"
+  }, /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "console-body",
+    className: "w-full flex-1 bg-zinc-900 border-2 border-zinc-800 rounded-[2rem] p-3.5 flex flex-col justify-between gap-3"
+  }, /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "top-cartridge-bar",
+    className: "w-full flex items-center justify-between px-2 pb-1 border-b border-zinc-800/80"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "cartridge-code",
+    className: "text-[9px] font-mono font-bold tracking-widest text-zinc-500 uppercase"
+  }, "AP-98 · Handheld"), /*#__PURE__*/React.createElement("div", {
+    "data-bloc": "speaker-grille",
+    className: "flex items-center justify-center gap-1.5"
+  }, /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "speaker-dot-1",
+    className: "w-1.5 h-1.5 rounded-full bg-zinc-800"
+  }), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "speaker-dot-2",
+    className: "w-1.5 h-1.5 rounded-full bg-zinc-800"
+  }), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "speaker-dot-3",
+    className: "w-1.5 h-1.5 rounded-full bg-zinc-800"
+  }), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "speaker-dot-4",
+    className: "w-1.5 h-1.5 rounded-full bg-zinc-800"
+  }), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "speaker-dot-5",
+    className: "w-1.5 h-1.5 rounded-full bg-zinc-800"
+  })), /*#__PURE__*/React.createElement("span", {
+    "data-bloc": "cartridge-volts",
+    className: "text-[9px] font-mono font-bold tracking-widest text-amber-400/80 uppercase"
+  }, "Hi-Contrast")), /*#__PURE__*/React.createElement(LcdScreen, {
+    grid: grid,
+    status: status,
+    score: score,
+    highScore: highScore,
+    level: level,
+    lives: lives,
+    mode: currentMode,
+    isMuted: isMuted,
+    isCrashing: isCrashing,
+    onCycleMode: cycleMode,
+    onStart: startGame
+  }), /*#__PURE__*/React.createElement(ControlDeck, {
+    onLeftStart: () => {
+      moveLeft();
+      setHoldDir("left");
+    },
+    onLeftEnd: () => setHoldDir(d => d === "left" ? null : d),
+    onRightStart: () => {
+      moveRight();
+      setHoldDir("right");
+    },
+    onRightEnd: () => setHoldDir(d => d === "right" ? null : d),
+    onTurboStart: () => status === "playing" && setIsTurbo(true),
+    onTurboEnd: () => setIsTurbo(false),
+    onPause: togglePause,
+    onStart: startGame,
+    onCycleMode: cycleMode,
+    onToggleMute: toggleMute,
+    isTurbo: isTurbo,
+    isPlaying: status === "playing",
+    isMuted: isMuted
+  })));
+}
+            
+            let AppComp = undefined;
+
+            if (window.exports && window.exports.default) {
+                AppComp = window.exports.default;
+            } 
+            else if (window.module && window.module.exports && (typeof window.module.exports === 'function' || Object.keys(window.module.exports).length > 0)) {
+                AppComp = window.module.exports.default || window.module.exports;
+            }
+
+            if (!AppComp || (typeof AppComp === 'object' && Object.keys(AppComp).length === 0)) {
+                if (typeof window.App === 'function') AppComp = window.App;
+                else if (typeof App !== 'undefined') AppComp = App;
+                else if (typeof Main !== 'undefined') AppComp = Main;
+                else {
+                    const globals = Object.keys(window);
+                    for (let key of globals) {
+                        if (/^[A-Z]/.test(key) && typeof window[key] === 'function' && key !== 'React' && key !== 'ReactDOM') {
+                            AppComp = window[key];
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (AppComp) {
+                const container = document.getElementById('root');
+                const root = ReactDOM.createRoot(container);
+                root.render(React.createElement(AppComp));
+            } else {
+                throw new Error("Aucun composant React principal détecté. Veuillez nommer votre composant principal 'App' ou utiliser 'export default'.");
+            }
+        } catch (err) {
+            // Le message est affiché comme du texte, jamais comme du HTML
+            const root = document.getElementById('root');
+            root.textContent = '';
+            const box = document.createElement('div');
+            box.style.cssText = 'color:#ef4444; padding:20px; font-family:monospace; background:#fee2e2; border:1px solid #f87171; border-radius:8px; margin:20px; box-sizing:border-box;';
+            const heading = document.createElement('b');
+            heading.textContent = "❌ Erreur d'exécution :";
+            box.append(heading, document.createElement('br'), document.createTextNode(err.message));
+            root.append(box);
+        }
+    </script>
+</body>
+</html>
